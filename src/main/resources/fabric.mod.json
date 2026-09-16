@@ -24,7 +24,13 @@
   "depends": {
     "fabricloader": ">=${loader_version}",
     "fabric-api": "*",
-    "minecraft": ">=${minecraft_version}",
-    "borislib": ">=${borislib_mod_version}"
+    "minecraft": "~${minecraft_version}",
+    "borislib": ">=${borislib_version}"
+  },
+  "custom": {
+    "mc-publish": {
+      "modrinth": "u40ARaBc",
+      "curseforge": 1331023
+    }
   }
 }

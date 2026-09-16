@@ -12,6 +12,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Prediction;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -228,14 +229,14 @@ public class TradeSession implements ContainerListener {
             ItemEntity itemEntity;
             boolean bl = player.getInventory().add(stack);
             if(!bl || !stack.isEmpty()){
-               itemEntity = player.drop(stack, false);
+               itemEntity = player.drop(stack, false, Prediction.SERVER_ONLY);
                if(itemEntity == null) continue;
                itemEntity.setNoPickUpDelay();
                itemEntity.setTarget(player.getUUID());
                continue;
             }
             stack.setCount(1);
-            itemEntity = player.drop(stack, false);
+            itemEntity = player.drop(stack, false, Prediction.SERVER_ONLY);
             if(itemEntity != null){
                itemEntity.makeFakeItem();
             }
@@ -267,19 +268,19 @@ public class TradeSession implements ContainerListener {
                }
                
                if(player1.hasDisconnected()){
-                  player1.drop(stack, false);
+                  player1.drop(stack, false, Prediction.SERVER_ONLY);
                }else{
                   ItemEntity itemEntity;
                   boolean bl = player1.getInventory().add(stack);
                   if(!bl || !stack.isEmpty()){
-                     itemEntity = player1.drop(stack, false);
+                     itemEntity = player1.drop(stack, false, Prediction.SERVER_ONLY);
                      if(itemEntity == null) continue;
                      itemEntity.setNoPickUpDelay();
                      itemEntity.setTarget(player1.getUUID());
                      continue;
                   }
                   stack.setCount(1);
-                  itemEntity = player1.drop(stack, false);
+                  itemEntity = player1.drop(stack, false, Prediction.SERVER_ONLY);
                   if(itemEntity != null){
                      itemEntity.makeFakeItem();
                   }
