@@ -1,5 +1,6 @@
 package net.borisshoes.trade;
 
+import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
@@ -12,9 +13,13 @@ import net.borisshoes.borislib.config.IConfigSetting;
 import net.borisshoes.borislib.config.values.*;
 import net.borisshoes.borislib.gui.GraphicalItem;
 import net.borisshoes.borislib.utils.TextUtils;
-import me.lucko.fabric.api.permissions.v0.Permissions;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
+import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.world.item.Items;
@@ -85,25 +90,27 @@ public class Trade implements ModInitializer {
       return builder.buildFuture();
    }
    
-   private CompletableFuture<Suggestions> getTradeInitSuggestions(CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-      CommandSourceStack scs = context.getSource();
+   private static CompletableFuture<Suggestions> getTradeInitSuggestions(CommandContext<? extends SuggestionContext> context, SuggestionsBuilder builder) {
+      SuggestionContext scs = context.getSource();
+      // Suggestions run in a SuggestionContext, its entity is the typing player
+      String name = scs.entity() != null ? scs.entity().getPlainTextName() : "";
       
       List<String> activeTargets = Stream.concat(
             ACTIVE_TRADES.stream().map(tradeRequest -> tradeRequest.tTo.getName().getString()),
             ACTIVE_TRADES.stream().map(tradeRequest -> tradeRequest.tFrom.getName().getString())
       ).toList();
-      List<String> others = Arrays.stream(scs.getServer().getPlayerNames())
-            .filter(s -> !s.equals(scs.getTextName()) && !activeTargets.contains(s))
+      List<String> others = scs.onlinePlayerNames().stream()
+            .filter(s -> !s.equals(name) && !activeTargets.contains(s))
             .collect(Collectors.toList());
       return filterSuggestionsByInput(builder, others);
    }
    
-   private CompletableFuture<Suggestions> getTradeTargetSuggestions(CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+   private static CompletableFuture<Suggestions> getTradeTargetSuggestions(CommandContext<? extends SuggestionContext> context, SuggestionsBuilder builder) {
       List<String> activeTargets = ACTIVE_TRADES.stream().map(tradeRequest -> tradeRequest.tFrom.getName().getString()).collect(Collectors.toList());
       return filterSuggestionsByInput(builder, activeTargets);
    }
    
-   private CompletableFuture<Suggestions> getTradeSenderSuggestions(CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+   private static CompletableFuture<Suggestions> getTradeSenderSuggestions(CommandContext<? extends SuggestionContext> context, SuggestionsBuilder builder) {
       List<String> activeTargets = ACTIVE_TRADES.stream().map(tradeRequest -> tradeRequest.tTo.getName().getString()).collect(Collectors.toList());
       return filterSuggestionsByInput(builder, activeTargets);
    }
@@ -113,33 +120,35 @@ public class Trade implements ModInitializer {
       logger.info("Initializing Trade...");
       CONFIG = new ConfigManager(MOD_ID,"Trade",CONFIG_NAME,CONFIG_SETTINGS);
       
-      CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, registrationEnvironment) -> {
-         dispatcher.register(literal("trade").requires(Permissions.require(MOD_ID + ".trade.gui", PermissionLevel.ALL))
-               .executes(Trade::openTradeSelector)
-               .then(argument("target", EntityArgument.player())
-                     .requires(Permissions.require(MOD_ID + ".trade.others", PermissionLevel.ALL))
-                     .suggests(this::getTradeInitSuggestions)
-                     .executes(ctx -> tradeInit(ctx, getPlayer(ctx, "target")))));
-
-         dispatcher.register(literal("tradeaccept")
-               .then(argument("target", EntityArgument.player()).suggests(this::getTradeTargetSuggestions)
-                     .executes(ctx -> tradeAccept(ctx, getPlayer(ctx, "target"))))
-               .executes(ctx -> tradeAccept(ctx, null)));
-
-         dispatcher.register(literal("tradedeny")
-               .then(argument("target", EntityArgument.player()).suggests(this::getTradeTargetSuggestions)
-                     .executes(ctx -> tradeDeny(ctx, getPlayer(ctx, "target"))))
-               .executes(ctx -> tradeDeny(ctx, null)));
-
-         dispatcher.register(literal("tradecancel")
-               .then(argument("target", EntityArgument.player()).suggests(this::getTradeSenderSuggestions)
-                     .executes(ctx -> tradeCancel(ctx, getPlayer(ctx, "target"))))
-               .executes(ctx -> tradeCancel(ctx, null)));
-
-         dispatcher.register(CONFIG.generateCommand("tradeconfig",""));
-      });
+      CommandRegistrationCallback.EVENT.register(Trade::registerCommands);
       
       PolymerResourcePackUtils.addModAssets(MOD_ID);
+   }
+   
+   public static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext registryAccess, Commands.CommandSelection registrationEnvironment){
+      dispatcher.register(literal("trade").requires(PermissionPredicates.require(Identifier.fromNamespaceAndPath(MOD_ID, "trade.gui"), PermissionLevel.ALL))
+            .executes(Trade::openTradeSelector)
+            .then(argument("target", EntityArgument.player())
+                  .requires(PermissionPredicates.require(Identifier.fromNamespaceAndPath(MOD_ID, "trade.others"), PermissionLevel.ALL))
+                  .suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> getTradeInitSuggestions(ctx, builder)))
+                  .executes(ctx -> tradeInit(ctx, getPlayer(ctx, "target")))));
+
+      dispatcher.register(literal("tradeaccept")
+            .then(argument("target", EntityArgument.player()).suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> getTradeTargetSuggestions(ctx, builder)))
+                  .executes(ctx -> tradeAccept(ctx, getPlayer(ctx, "target"))))
+            .executes(ctx -> tradeAccept(ctx, null)));
+
+      dispatcher.register(literal("tradedeny")
+            .then(argument("target", EntityArgument.player()).suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> getTradeTargetSuggestions(ctx, builder)))
+                  .executes(ctx -> tradeDeny(ctx, getPlayer(ctx, "target"))))
+            .executes(ctx -> tradeDeny(ctx, null)));
+
+      dispatcher.register(literal("tradecancel")
+            .then(argument("target", EntityArgument.player()).suggests(SuggestionProviders.serverOnly((server, ctx, builder) -> getTradeSenderSuggestions(ctx, builder)))
+                  .executes(ctx -> tradeCancel(ctx, getPlayer(ctx, "target"))))
+            .executes(ctx -> tradeCancel(ctx, null)));
+
+      dispatcher.register(CONFIG.generateCommand("tradeconfig",""));
    }
    
    private static void logCommandSuccess(CommandContext<CommandSourceStack> ctx){
@@ -224,7 +233,7 @@ public class Trade implements ModInitializer {
    }
    
    public static int tradeAccept(CommandContext<CommandSourceStack> ctx, ServerPlayer tFrom){
-      if(!Permissions.check(ctx.getSource(), MOD_ID + ".tradeaccept", PermissionLevel.ALL)){
+      if(!ctx.getSource().checkPermission(Identifier.fromNamespaceAndPath(MOD_ID, "tradeaccept"), PermissionLevel.ALL)){
          ctx.getSource().sendFailure(Component.translatable("text.trade.no_permission").withStyle(ChatFormatting.RED));
          return -1;
       }
@@ -271,7 +280,7 @@ public class Trade implements ModInitializer {
    
    
    public static int tradeDeny(CommandContext<CommandSourceStack> ctx, ServerPlayer tFrom){
-      if(!Permissions.check(ctx.getSource(), MOD_ID + ".tradedeny", PermissionLevel.ALL)){
+      if(!ctx.getSource().checkPermission(Identifier.fromNamespaceAndPath(MOD_ID, "tradedeny"), PermissionLevel.ALL)){
          ctx.getSource().sendFailure(Component.translatable("text.trade.no_permission").withStyle(ChatFormatting.RED));
          return -1;
       }
@@ -308,7 +317,7 @@ public class Trade implements ModInitializer {
    }
    
    public static int tradeCancel(CommandContext<CommandSourceStack> ctx, ServerPlayer tTo){
-      if(!Permissions.check(ctx.getSource(), MOD_ID + ".tradecancel", PermissionLevel.ALL)){
+      if(!ctx.getSource().checkPermission(Identifier.fromNamespaceAndPath(MOD_ID, "tradecancel"), PermissionLevel.ALL)){
          ctx.getSource().sendFailure(Component.translatable("text.trade.no_permission").withStyle(ChatFormatting.RED));
          return -1;
       }

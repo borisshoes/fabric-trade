@@ -3,6 +3,7 @@ package net.borisshoes.trade;
 import com.mojang.authlib.GameProfile;
 import eu.pb4.sgui.api.elements.GuiElementBuilder;
 import net.borisshoes.borislib.gui.*;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.inventory.MenuType;
@@ -38,6 +39,7 @@ public class TradeSelectionGui extends PagedGui<ServerPlayer> {
          builder.addLoreLine(Component.translatable("gui.trade.select_trade",
                Component.translatable("gui.borislib.click").withColor(getAction1TextColor())
          ).withColor(getPrimaryTextColor()));
+         builder.setComponent(DataComponents.TOOLTIP_DISPLAY, GraphicalItem.NO_SPLIT_TOOLTIP);
          return builder;
       });
       blankItem(GuiElementBuilder.from(GraphicalItem.withColor(GraphicalItem.PAGE_BG,pageColor)).hideTooltip());

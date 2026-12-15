@@ -9,6 +9,7 @@ import net.borisshoes.borislib.gui.GuiHelper;
 import net.borisshoes.borislib.utils.SoundUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -110,12 +111,12 @@ public class TradeSession implements ContainerListener {
       }
       
       GameProfile fromProfile = tFrom.getGameProfile();
-      GuiElementBuilder fromHead = new GuiElementBuilder(Items.PLAYER_HEAD).setProfile(fromProfile);
+      GuiElementBuilder fromHead = new GuiElementBuilder(Items.PLAYER_HEAD).setProfile(fromProfile).setComponent(DataComponents.TOOLTIP_DISPLAY, GraphicalItem.NO_SPLIT_TOOLTIP);
       guiFrom.setSlot(2, fromHead.setName(Component.translatable("gui.trade.your_items")));
       guiTo.setSlot(6, fromHead.setName(Component.translatable("gui.trade.players_items", tFrom.getScoreboardName())));
       
       GameProfile toProfile = tTo.getGameProfile();
-      GuiElementBuilder toHead = new GuiElementBuilder(Items.PLAYER_HEAD).setProfile(toProfile);
+      GuiElementBuilder toHead = new GuiElementBuilder(Items.PLAYER_HEAD).setProfile(toProfile).setComponent(DataComponents.TOOLTIP_DISPLAY, GraphicalItem.NO_SPLIT_TOOLTIP);
       guiTo.setSlot(2, toHead.setName(Component.translatable("gui.trade.your_items")));
       guiFrom.setSlot(6, toHead.setName(Component.translatable("gui.trade.players_items", tTo.getScoreboardName())));
       
@@ -128,7 +129,6 @@ public class TradeSession implements ContainerListener {
          guiFrom.setSlot(theirSlots[i], inv.getItem(i + 12));
          guiTo.setSlot(theirSlots[i], inv.getItem(i));
       }
-      //System.out.println("updating guis");
       
       finishUpdate();
    }
@@ -140,23 +140,29 @@ public class TradeSession implements ContainerListener {
    
    public void checkReadyStatus(ServerPlayer player){
       if(player.equals(tFrom) && (fromReady || toReady)){
-         //System.out.println("Running check for: "+player.getEntityName());
-         //Check first 12 slots
-         for(int i = 0; i < 12; i++){
-            if(!readyState[i].equals(inv.getItem(i))){
-               setUnready();
-               return;
-            }
+         if(offerChanged(readyState, inv, 0, 12)){
+            setUnready();
          }
       }else if(player.equals(tTo) && (fromReady || toReady)){
-         //System.out.println("Running check for: "+player.getEntityName());
-         //Check to ready status
-         for(int i = 12; i < 24; i++){
-            if(!readyState[i].equals(inv.getItem(i))){
-               setUnready();
-               return;
-            }
+         if(offerChanged(readyState, inv, 12, 24)){
+            setUnready();
          }
+      }
+   }
+   
+   // The ready state holds copies, so a stack that was split or grown in place still counts as a change
+   static boolean offerChanged(ItemStack[] readyState, SimpleContainer inv, int start, int end){
+      for(int i = start; i < end; i++){
+         if(!ItemStack.matches(readyState[i], inv.getItem(i))){
+            return true;
+         }
+      }
+      return false;
+   }
+   
+   static void saveReadyState(ItemStack[] readyState, SimpleContainer inv){
+      for(int i = 0; i < readyState.length; i++){
+         readyState[i] = inv.getItem(i).copy();
       }
    }
    
@@ -178,18 +184,14 @@ public class TradeSession implements ContainerListener {
          fromReady = true;
          SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_PLING, 1f, 1f);
          SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_PLING, 1f, 2f);
-         for(int i = 0; i < 24; i++){
-            readyState[i] = inv.getItem(i);
-         }
+         saveReadyState(readyState, inv);
       }else if(player.equals(tTo) && !toReady){
          guiTo.setSlot(9, GuiElementBuilder.from(GraphicalItem.with(Trade.GREEN_CONFIRM)).setName(Component.translatable("gui.trade.confirmed").withStyle(ChatFormatting.GREEN)));
          guiFrom.setSlot(17, GuiElementBuilder.from(GraphicalItem.with(Trade.GREEN_CONFIRM)).setName(Component.translatable("gui.trade.ready").withStyle(ChatFormatting.GREEN)));
          toReady = true;
          SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_PLING, 1f, 2f);
          SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_PLING, 1f, 1f);
-         for(int i = 0; i < 24; i++){
-            readyState[i] = inv.getItem(i);
-         }
+         saveReadyState(readyState, inv);
       }
       
       if(fromReady && toReady){

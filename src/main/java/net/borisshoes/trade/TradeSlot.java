@@ -13,7 +13,7 @@ import java.util.List;
 
 public class TradeSlot extends Slot {
    public TradeSlot(Container container, int slot, int x, int y){
-      super(container, slot, x, y);
+      super(container, slot, x, y, Section.CONTAINER);
    }
    
    @Override
