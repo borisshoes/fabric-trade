@@ -2,6 +2,7 @@ package net.borisshoes.trade;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
+import net.borisshoes.borislib.BorisLib;
 import net.borisshoes.borislib.config.ConfigManager;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSourceStack;
@@ -9,18 +10,19 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.ParseBox;
 import net.minecraft.commands.SuggestionBox;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
-import java.util.TimerTask;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -87,13 +89,21 @@ class TradeTest {
    }
 
    @Test
-   void unansweredRequestTimesOut() throws InterruptedException{
+   void unansweredRequestTimesOutOnTheServerTick(){
       // The callback never touches the players, so the request does not need any
-      Trade.TradeRequest request = new Trade.TradeRequest(null, null, 10);
-      CountDownLatch timedOut = new CountDownLatch(1);
-      request.setTimeoutCallback(timedOut::countDown);
+      Trade.TradeRequest request = new Trade.TradeRequest(null, null, 40);
+      int[] timedOut = {0};
+      request.setTimeoutCallback(() -> timedOut[0]++);
       try{
-         assertTrue(timedOut.await(10, TimeUnit.SECONDS));
+         assertTrue(BorisLib.SERVER_TIMER_CALLBACKS.contains(request.timer), "scheduled as a BorisLib server tick timer, not a thread");
+         // What BorisLib's server tick does with each timer: count it down, then fire it once
+         int ticks = 0;
+         while(request.timer.decreaseTimer() > 0){
+            ticks++;
+         }
+         assertEquals(40, ticks);
+         request.timer.onTimer();
+         assertEquals(1, timedOut[0]);
       }finally{
          request.cancelTimeout();
       }
@@ -101,16 +111,42 @@ class TradeTest {
 
    @Test
    void answeredRequestStopsItsTimeout(){
-      Trade.TradeRequest request = new Trade.TradeRequest(null, null, 60000);
-      request.setTimeoutCallback(() -> {
-      });
+      Trade.TradeRequest request = new Trade.TradeRequest(null, null, 1200);
+      request.setTimeoutCallback(() -> fail("a cancelled timeout must not fire"));
       // Accepting, denying and cancelling all call this
       request.cancelTimeout();
-      // A cancelled timer has dropped the pending timeout and takes no new tasks
-      assertThrows(IllegalStateException.class, () -> request.timer.schedule(new TimerTask(){
-         @Override
-         public void run(){
-         }
-      }, 0));
+      assertFalse(BorisLib.SERVER_TIMER_CALLBACKS.contains(request.timer));
+      // A request that never scheduled a timeout can be cancelled too
+      assertDoesNotThrow(() -> new Trade.TradeRequest(null, null, 10).cancelTimeout());
+   }
+
+   private static ServerPlayer playerWithUuid(UUID uuid) throws Exception{
+      Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
+      Field unsafeField = unsafeClass.getDeclaredField("theUnsafe");
+      unsafeField.setAccessible(true);
+      Object unsafe = unsafeField.get(null);
+      ServerPlayer player = (ServerPlayer) unsafeClass.getMethod("allocateInstance", Class.class).invoke(unsafe, ServerPlayer.class);
+      Field uuidField = Entity.class.getDeclaredField("uuid");
+      uuidField.setAccessible(true);
+      uuidField.set(player, uuid);
+      return player;
+   }
+
+   @Test
+   void requestStillMatchesPlayersAfterARelog() throws Exception{
+      UUID fromId = UUID.randomUUID();
+      UUID toId = UUID.randomUUID();
+      Trade.TradeRequest request = new Trade.TradeRequest(playerWithUuid(fromId), playerWithUuid(toId), 1200);
+      // A relog gives each player a new ServerPlayer object with the same UUID
+      ServerPlayer fromAgain = playerWithUuid(fromId);
+      ServerPlayer toAgain = playerWithUuid(toId);
+      assertTrue(request.isFrom(fromAgain));
+      assertTrue(request.isTo(toAgain));
+      assertFalse(request.isFrom(toAgain));
+      assertFalse(request.isTo(fromAgain));
+      Trade.TradeRequest same = new Trade.TradeRequest(fromAgain, toAgain, 1200);
+      assertEquals(request, same, "a relogged player can't send a second request to the same player");
+      assertEquals(request.hashCode(), same.hashCode());
+      assertNotEquals(request, new Trade.TradeRequest(toAgain, fromAgain, 1200));
    }
 }

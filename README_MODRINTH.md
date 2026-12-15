@@ -19,7 +19,7 @@
 ## Features
 - **Trade from anywhere.** Send a request by name with `/trade <player>`, or pick an online player from a menu with `/trade`.
 - **No last-second swaps.** Nothing is exchanged until both players confirm, and any change to either offer clears both confirmations.
-- **Nothing gets lost.** Cancelling or closing the menu hands every item back to its owner. Items that do not fit in a full inventory are dropped at the player's feet.
+- **Nothing gets lost.** Cancelling or closing the menu hands every item back to its owner. Items that do not fit in a full inventory wait until there is room, even across a restart or a logout, and are dropped at the player's feet if their inventory stays full for too long.
 - **Clickable requests.** Requests come with clickable accept and deny buttons in chat, and they expire on their own after a configurable time.
 - **Item blacklist.** Keep chosen items or whole item tags out of trades, such as backpacks that could hide other items.
 - **Cooldowns.** An optional wait after each completed trade, for the player who started it or for both players.

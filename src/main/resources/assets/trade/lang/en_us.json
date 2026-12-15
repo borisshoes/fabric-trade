@@ -32,6 +32,7 @@
   "text.trade.no_permission": "You do not have permission to use this command!",
   "text.trade.no_request": "No ongoing request!",
   "text.trade.no_requests": "You currently don't have any trade requests!",
+  "text.trade.player_offline": "%s is not online right now!",
   "text.trade.on_cooldown": "You cannot make a trade request for %s more seconds!",
   "text.trade.they_accept": "%s has accepted the trade request!",
   "text.trade.they_requested": "%s has requested to trade with you!\nTo accept, type %s\nTo deny, type%s\nThis request will timeout in %s seconds.",

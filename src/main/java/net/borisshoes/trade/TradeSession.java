@@ -4,8 +4,11 @@ import com.mojang.authlib.GameProfile;
 import eu.pb4.sgui.api.SguiUtils;
 import eu.pb4.sgui.api.elements.GuiElementBuilder;
 import eu.pb4.sgui.api.gui.GuiLike;
+import net.borisshoes.borislib.BorisLib;
+import net.borisshoes.borislib.callbacks.PendingItemReturns;
 import net.borisshoes.borislib.gui.GraphicalItem;
 import net.borisshoes.borislib.gui.GuiHelper;
+import net.borisshoes.borislib.timers.GenericTimer;
 import net.borisshoes.borislib.utils.SoundUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
@@ -13,17 +16,12 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.util.Prediction;
 import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerListener;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-
-import java.util.Timer;
-import java.util.TimerTask;
 
 public class TradeSession implements ContainerListener {
    private final ServerPlayer tFrom, tTo;
@@ -87,14 +85,10 @@ public class TradeSession implements ContainerListener {
       
       SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_GUITAR, 1f, .5f);
       SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_GUITAR, 1f, .5f);
-      Timer timer = new Timer();
-      timer.schedule(new TimerTask() {
-         @Override
-         public void run(){
-            SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_GUITAR, 1f, 1f);
-            SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_GUITAR, 1f, 1f);
-         }
-      }, 500);
+      BorisLib.addTickTimerCallback(new GenericTimer(10, () -> {
+         SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_GUITAR, 1f, 1f);
+         SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_GUITAR, 1f, 1f);
+      }));
    }
    
    public void buildBorder(){
@@ -197,22 +191,14 @@ public class TradeSession implements ContainerListener {
       if(fromReady && toReady){
          finalizeTrade();
          
-         Timer timer = new Timer();
-         timer.schedule(new TimerTask() {
-            @Override
-            public void run(){
-               SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_BELL, 1.5f, 1f);
-               SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_BELL, 1.5f, 1f);
-               Timer timer2 = new Timer();
-               timer2.schedule(new TimerTask() {
-                  @Override
-                  public void run(){
-                     SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_BELL, 1.5f, 2f);
-                     SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_BELL, 1.5f, 2f);
-                  }
-               }, 500);
-            }
-         }, 500);
+         BorisLib.addTickTimerCallback(new GenericTimer(10, () -> {
+            SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_BELL, 1.5f, 1f);
+            SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_BELL, 1.5f, 1f);
+         }));
+         BorisLib.addTickTimerCallback(new GenericTimer(20, () -> {
+            SoundUtils.playSongToPlayer(tTo, SoundEvents.NOTE_BLOCK_BELL, 1.5f, 2f);
+            SoundUtils.playSongToPlayer(tFrom, SoundEvents.NOTE_BLOCK_BELL, 1.5f, 2f);
+         }));
       }
    }
    
@@ -228,20 +214,7 @@ public class TradeSession implements ContainerListener {
                player = tFrom;
             }
             
-            ItemEntity itemEntity;
-            boolean bl = player.getInventory().add(stack);
-            if(!bl || !stack.isEmpty()){
-               itemEntity = player.drop(stack, false, Prediction.SERVER_ONLY);
-               if(itemEntity == null) continue;
-               itemEntity.setNoPickUpDelay();
-               itemEntity.setTarget(player.getUUID());
-               continue;
-            }
-            stack.setCount(1);
-            itemEntity = player.drop(stack, false, Prediction.SERVER_ONLY);
-            if(itemEntity != null){
-               itemEntity.makeFakeItem();
-            }
+            giveItem(player, stack);
          }
       }
       
@@ -269,24 +242,7 @@ public class TradeSession implements ContainerListener {
                   player1 = tFrom;
                }
                
-               if(player1.hasDisconnected()){
-                  player1.drop(stack, false, Prediction.SERVER_ONLY);
-               }else{
-                  ItemEntity itemEntity;
-                  boolean bl = player1.getInventory().add(stack);
-                  if(!bl || !stack.isEmpty()){
-                     itemEntity = player1.drop(stack, false, Prediction.SERVER_ONLY);
-                     if(itemEntity == null) continue;
-                     itemEntity.setNoPickUpDelay();
-                     itemEntity.setTarget(player1.getUUID());
-                     continue;
-                  }
-                  stack.setCount(1);
-                  itemEntity = player1.drop(stack, false, Prediction.SERVER_ONLY);
-                  if(itemEntity != null){
-                     itemEntity.makeFakeItem();
-                  }
-               }
+               giveItem(player1, stack);
             }
          }
          
@@ -300,6 +256,11 @@ public class TradeSession implements ContainerListener {
          SoundUtils.playSongToPlayer(tFrom, Holder.direct(SoundEvents.FIRE_EXTINGUISH), 1f, .5f);
          SoundUtils.playSongToPlayer(tTo, Holder.direct(SoundEvents.FIRE_EXTINGUISH), 1f, .5f);
       }
+   }
+   
+   static void giveItem(ServerPlayer player, ItemStack stack){
+      PendingItemReturns.queue(player.getUUID(), stack, -1);
+      stack.setCount(0);
    }
    
    @Override

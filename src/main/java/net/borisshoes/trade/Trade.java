@@ -7,14 +7,17 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.serialization.Lifecycle;
 import eu.pb4.polymer.resourcepack.api.PolymerResourcePackUtils;
+import net.borisshoes.borislib.BorisLib;
 import net.borisshoes.borislib.config.ConfigManager;
 import net.borisshoes.borislib.config.ConfigSetting;
 import net.borisshoes.borislib.config.IConfigSetting;
 import net.borisshoes.borislib.config.values.*;
 import net.borisshoes.borislib.gui.GraphicalItem;
+import net.borisshoes.borislib.timers.GenericTimer;
 import net.borisshoes.borislib.utils.TextUtils;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.Commands;
@@ -28,6 +31,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
@@ -106,12 +110,14 @@ public class Trade implements ModInitializer {
    }
    
    private static CompletableFuture<Suggestions> getTradeTargetSuggestions(CommandContext<? extends SuggestionContext> context, SuggestionsBuilder builder) {
-      List<String> activeTargets = ACTIVE_TRADES.stream().map(tradeRequest -> tradeRequest.tFrom.getName().getString()).collect(Collectors.toList());
+      Entity typing = context.getSource().entity();
+      List<String> activeTargets = ACTIVE_TRADES.stream().filter(tradeRequest -> typing != null && tradeRequest.isTo(typing)).map(tradeRequest -> tradeRequest.tFrom.getName().getString()).collect(Collectors.toList());
       return filterSuggestionsByInput(builder, activeTargets);
    }
    
    private static CompletableFuture<Suggestions> getTradeSenderSuggestions(CommandContext<? extends SuggestionContext> context, SuggestionsBuilder builder) {
-      List<String> activeTargets = ACTIVE_TRADES.stream().map(tradeRequest -> tradeRequest.tTo.getName().getString()).collect(Collectors.toList());
+      Entity typing = context.getSource().entity();
+      List<String> activeTargets = ACTIVE_TRADES.stream().filter(tradeRequest -> typing != null && tradeRequest.isFrom(typing)).map(tradeRequest -> tradeRequest.tTo.getName().getString()).collect(Collectors.toList());
       return filterSuggestionsByInput(builder, activeTargets);
    }
    
@@ -121,6 +127,10 @@ public class Trade implements ModInitializer {
       CONFIG = new ConfigManager(MOD_ID,"Trade",CONFIG_NAME,CONFIG_SETTINGS);
       
       CommandRegistrationCallback.EVENT.register(Trade::registerCommands);
+      ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+         ACTIVE_TRADES.clear();
+         RECENT_REQUESTS.clear();
+      });
       
       PolymerResourcePackUtils.addModAssets(MOD_ID);
    }
@@ -191,17 +201,18 @@ public class Trade implements ModInitializer {
          return -1;
       }
       
-      if (checkCooldown(tFrom)) return 1;
+      if (checkCooldown(tFrom)) return -1;
       
-      TradeRequest tr = new TradeRequest(tFrom, tTo, CONFIG.getInt(TIMEOUT_CFG) * 1000);
+      TradeRequest tr = new TradeRequest(tFrom, tTo, (int) Math.min(Integer.MAX_VALUE, CONFIG.getInt(TIMEOUT_CFG) * 20L));
       if (ACTIVE_TRADES.stream().anyMatch(tpaRequest -> tpaRequest.equals(tr))) {
          tFrom.sendSystemMessage(Component.translatable("text.trade.already_requested").withStyle(ChatFormatting.RED), false);
          return -1;
       }
       tr.setTimeoutCallback(() -> {
          ACTIVE_TRADES.remove(tr);
-         tFrom.sendSystemMessage(Component.translatable("text.trade.trade_to_timeout",tTo.getName().getString()).withStyle(ChatFormatting.RED), false);
-         tTo.sendSystemMessage(Component.translatable("text.trade.trade_from_timeout",tFrom.getName().getString()).withStyle(ChatFormatting.RED), false);
+         tr.refreshPlayers();
+         tr.tFrom.sendSystemMessage(Component.translatable("text.trade.trade_to_timeout",tr.tTo.getName().getString()).withStyle(ChatFormatting.RED), false);
+         tr.tTo.sendSystemMessage(Component.translatable("text.trade.trade_from_timeout",tr.tFrom.getName().getString()).withStyle(ChatFormatting.RED), false);
       });
       ACTIVE_TRADES.add(tr);
       
@@ -245,7 +256,7 @@ public class Trade implements ModInitializer {
       
       if (tFrom == null) {
          TradeRequest[] candidates;
-         candidates = ACTIVE_TRADES.stream().filter(tpaRequest -> tpaRequest.tTo.equals(tTo)).toArray(TradeRequest[]::new);
+         candidates = ACTIVE_TRADES.stream().filter(tpaRequest -> tpaRequest.isTo(tTo)).toArray(TradeRequest[]::new);
          if (candidates.length > 1) {
             MutableComponent text = Component.translatable("text.trade.accept_specify").append(Component.literal("\n")).withStyle(ChatFormatting.GREEN);
             Arrays.stream(candidates).map(tpaRequest -> tpaRequest.tFrom.getName().getString()).forEach(name ->
@@ -266,11 +277,15 @@ public class Trade implements ModInitializer {
       TradeRequest tr = getTradeRequest(tFrom, tTo, TradeAction.ACCEPT);
       if (tr == null) return 1;
       
-      // Do the trade thing
-      new TradeSession(tFrom,tTo,tr);
-      
       tr.cancelTimeout();
       ACTIVE_TRADES.remove(tr);
+      if(!tr.refreshPlayers()){
+         tTo.sendSystemMessage(Component.translatable("text.trade.player_offline", Component.literal(tr.tFrom.getName().getString()).withStyle(ChatFormatting.AQUA)).withStyle(ChatFormatting.RED), false);
+         return -1;
+      }
+      
+      // Do the trade thing
+      new TradeSession(tr.tFrom,tr.tTo,tr);
       
       tr.tTo.sendSystemMessage(Component.translatable("text.trade.you_accept"), false);
       tr.tFrom.sendSystemMessage(Component.translatable("text.trade.they_accept", Component.literal(tr.tTo.getName().getString()).withStyle(ChatFormatting.AQUA)).withStyle(ChatFormatting.GREEN), false);
@@ -285,10 +300,14 @@ public class Trade implements ModInitializer {
          return -1;
       }
       final ServerPlayer tTo = ctx.getSource().getPlayer();
+      if(tTo == null){
+         ctx.getSource().sendSystemMessage(Component.translatable("text.trade.must_be_player").withStyle(ChatFormatting.RED));
+         return -1;
+      }
       
       if (tFrom == null) {
          TradeRequest[] candidates;
-         candidates = ACTIVE_TRADES.stream().filter(tpaRequest -> tpaRequest.tTo.equals(tTo)).toArray(TradeRequest[]::new);
+         candidates = ACTIVE_TRADES.stream().filter(tpaRequest -> tpaRequest.isTo(tTo)).toArray(TradeRequest[]::new);
          if (candidates.length > 1) {
             MutableComponent text = Component.translatable("text.trade.deny_specify").append(Component.literal("\n")).withStyle(ChatFormatting.GREEN);
             Arrays.stream(candidates).map(tpaRequest -> tpaRequest.tFrom.getName().getString()).forEach(name ->
@@ -310,6 +329,7 @@ public class Trade implements ModInitializer {
       if (tr == null) return 1;
       tr.cancelTimeout();
       ACTIVE_TRADES.remove(tr);
+      tr.refreshPlayers();
       tr.tTo.sendSystemMessage(Component.translatable("gui.trade.you_cancelled"), false);
       tr.tFrom.sendSystemMessage(Component.translatable("gui.trade.they_cancelled", Component.literal(tr.tTo.getName().getString()).withStyle(ChatFormatting.AQUA)).withStyle(ChatFormatting.RED), false);
       logCommandSuccess(ctx);
@@ -322,10 +342,14 @@ public class Trade implements ModInitializer {
          return -1;
       }
       final ServerPlayer tFrom = ctx.getSource().getPlayer();
+      if(tFrom == null){
+         ctx.getSource().sendSystemMessage(Component.translatable("text.trade.must_be_player").withStyle(ChatFormatting.RED));
+         return -1;
+      }
       
       if (tTo == null) {
          TradeRequest[] candidates;
-         candidates = ACTIVE_TRADES.stream().filter(tpaRequest -> tpaRequest.tFrom.equals(tFrom)).toArray(TradeRequest[]::new);
+         candidates = ACTIVE_TRADES.stream().filter(tpaRequest -> tpaRequest.isFrom(tFrom)).toArray(TradeRequest[]::new);
          if (candidates.length > 1) {
             
             MutableComponent text = Component.translatable("text.trade.cancel_specify").append(Component.literal("\n")).withStyle(ChatFormatting.GREEN);
@@ -348,6 +372,7 @@ public class Trade implements ModInitializer {
       if (tr == null) return 1;
       tr.cancelTimeout();
       ACTIVE_TRADES.remove(tr);
+      tr.refreshPlayers();
       tr.tFrom.sendSystemMessage(Component.translatable("gui.trade.you_cancelled").withStyle(ChatFormatting.RED), false);
       tr.tTo.sendSystemMessage(Component.translatable("gui.trade.they_cancelled", Component.literal(tr.tFrom.getName().getString()).withStyle(ChatFormatting.AQUA)).withStyle(ChatFormatting.RED), false);
       logCommandSuccess(ctx);
@@ -356,7 +381,7 @@ public class Trade implements ModInitializer {
    
    private static TradeRequest getTradeRequest(ServerPlayer tFrom, ServerPlayer tTo, TradeAction action) {
       Optional<TradeRequest> otr = ACTIVE_TRADES.stream()
-            .filter(tpaRequest -> tpaRequest.tFrom.equals(tFrom) && tpaRequest.tTo.equals(tTo)).findFirst();
+            .filter(tpaRequest -> tpaRequest.isFrom(tFrom) && tpaRequest.isTo(tTo)).findFirst();
       
       if (otr.isEmpty()) {
          if (action == TradeAction.CANCEL) {
@@ -390,28 +415,31 @@ public class Trade implements ModInitializer {
       ServerPlayer tFrom;
       ServerPlayer tTo;
       
-      long timeout;
+      int timeoutTicks;
       
-      Timer timer;
+      GenericTimer timer;
       
-      public TradeRequest(ServerPlayer tFrom, ServerPlayer tTo, int timeoutMS) {
+      public TradeRequest(ServerPlayer tFrom, ServerPlayer tTo, int timeoutTicks) {
          this.tFrom = tFrom;
          this.tTo = tTo;
-         this.timeout = timeoutMS;
+         this.timeoutTicks = timeoutTicks;
       }
       
       void setTimeoutCallback(Timeout callback) {
-         timer = new Timer();
-         timer.schedule(new TimerTask() {
-            @Override
-            public void run() {
-               callback.onTimeout();
-            }
-         }, timeout);
+         timer = new GenericTimer(timeoutTicks, callback::onTimeout);
+         BorisLib.addTickTimerCallback(timer);
       }
       
       void cancelTimeout() {
-         timer.cancel();
+         if(timer != null) BorisLib.SERVER_TIMER_CALLBACKS.remove(timer);
+      }
+      
+      boolean isFrom(Entity player) {
+         return tFrom.getUUID().equals(player.getUUID());
+      }
+      
+      boolean isTo(Entity player) {
+         return tTo.getUUID().equals(player.getUUID());
       }
       
       @Override
@@ -419,13 +447,13 @@ public class Trade implements ModInitializer {
          if (this == o) return true;
          if (o == null || getClass() != o.getClass()) return false;
          TradeRequest that = (TradeRequest) o;
-         return tFrom.equals(that.tFrom) &&
-               tTo.equals(that.tTo);
+         return tFrom.getUUID().equals(that.tFrom.getUUID()) &&
+               tTo.getUUID().equals(that.tTo.getUUID());
       }
       
       @Override
       public int hashCode() {
-         return Objects.hash(tFrom, tTo);
+         return Objects.hash(tFrom.getUUID(), tTo.getUUID());
       }
       
       @Override
@@ -435,10 +463,12 @@ public class Trade implements ModInitializer {
                '}';
       }
       
-      public void refreshPlayers() {
-         this.tFrom = tFrom.level().getServer().getPlayerList().getPlayer(tFrom.getUUID());
-         this.tTo = tTo.level().getServer().getPlayerList().getPlayer(tTo.getUUID());
-         assert tFrom != null && tTo != null;
+      public boolean refreshPlayers() {
+         ServerPlayer from = tFrom.level().getServer().getPlayerList().getPlayer(tFrom.getUUID());
+         ServerPlayer to = tTo.level().getServer().getPlayerList().getPlayer(tTo.getUUID());
+         if(from != null) this.tFrom = from;
+         if(to != null) this.tTo = to;
+         return from != null && to != null;
       }
    }
    

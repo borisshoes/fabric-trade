@@ -38,7 +38,7 @@ Fabric Trade adds `/trade`, a trading menu that lets two players swap items from
 ## Features
 - **Trade from anywhere.** Send a request by name with `/trade <player>`, or pick an online player from a menu with `/trade`.
 - **No last-second swaps.** Nothing is exchanged until both players confirm, and any change to either offer clears both confirmations.
-- **Nothing gets lost.** Cancelling or closing the menu hands every item back to its owner. Items that do not fit in a full inventory are dropped at the player's feet.
+- **Nothing gets lost.** Cancelling or closing the menu hands every item back to its owner. Items that do not fit in a full inventory wait until there is room, even across a restart or a logout, and are dropped at the player's feet if their inventory stays full for too long.
 - **Clickable requests.** Requests come with clickable accept and deny buttons in chat, and they expire on their own after a configurable time.
 - **Item blacklist.** Keep chosen items or whole item tags out of trades, such as backpacks that could hide other items.
 - **Cooldowns.** An optional wait after each completed trade, for the player who started it or for both players.
@@ -103,7 +103,7 @@ Fabric Trade uses Fabric API's permission API for command permissions, so it wor
 | Node | Default | Description |
 |------|---------|-------------|
 | `trade.trade.gui` | `ALL` | Open the player menu with `/trade` |
-| `trade.trade.others` | `ALL` | Send a trade request with `/trade <player>` |
+| `trade.trade.others` | `ALL` | Send a trade request with `/trade <player>` or from the `/trade` menu |
 | `trade.tradeaccept` | `ALL` | Accept a trade request |
 | `trade.tradedeny` | `ALL` | Deny a trade request |
 | `trade.tradecancel` | `ALL` | Cancel a trade request you have sent |

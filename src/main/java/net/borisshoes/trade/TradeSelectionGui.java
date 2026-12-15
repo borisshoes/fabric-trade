@@ -5,6 +5,8 @@ import eu.pb4.sgui.api.elements.GuiElementBuilder;
 import net.borisshoes.borislib.gui.*;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.TextColor;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.server.MinecraftServer;
@@ -45,6 +47,11 @@ public class TradeSelectionGui extends PagedGui<ServerPlayer> {
       blankItem(GuiElementBuilder.from(GraphicalItem.withColor(GraphicalItem.PAGE_BG,pageColor)).hideTooltip());
       
       elemClickFunction((p, index, clickType) -> {
+         if(!player.checkPermission(Identifier.fromNamespaceAndPath(Trade.MOD_ID, "trade.others"), PermissionLevel.ALL)){
+            player.sendSystemMessage(Component.translatable("text.trade.no_permission").withStyle(ChatFormatting.RED), false);
+            close();
+            return;
+         }
          Trade.tradeInit(player,p);
          if(!clickType.shift) close();
       });
